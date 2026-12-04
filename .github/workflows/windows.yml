@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -25,20 +26,41 @@ jobs:
       - name: "Tests (offline: fixtures and fakes, no network, no keys)"
         run: python -m pytest -q -W error
       - name: Launcher smoke test (start, status, Ctrl+Break stop)
+        timeout-minutes: 5
         shell: python
         run: |
-          import os, signal, subprocess, sys, time, tempfile
+          import os, queue, signal, subprocess, sys, tempfile, threading, time
           d = tempfile.mkdtemp()
-          p = subprocess.Popen([sys.executable, "-m", "atomtrader.local", "--no-browser", "--port", "8099"], cwd=d,
+          env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}  # like a real console/redirect
+          p = subprocess.Popen([sys.executable, "-m", "atomtrader.local", "--no-browser", "--port", "8099"], cwd=d, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-          for line in p.stdout:
-              print(line, end="")
-              if line.startswith("Running") or line.startswith("Dashboard did not"):
+          lines = queue.Queue()
+          threading.Thread(target=lambda: [lines.put(l) for l in p.stdout] and None, daemon=True).start()
+          out, deadline = [], time.monotonic() + 90
+          while time.monotonic() < deadline:
+              try:
+                  line = lines.get(timeout=1)
+              except queue.Empty:
+                  continue
+              print(line, end="", flush=True); out.append(line)
+              if line.startswith(("Running", "Dashboard did not")):
                   break
+          else:
+              p.kill(); sys.exit("launcher printed nothing useful within 90s")
+          assert any(l.startswith("Dashboard: ") for l in out), "dashboard did not come up"
           time.sleep(10)
-          print(subprocess.run([sys.executable, "-m", "atomtrader.local", "status"], cwd=d, capture_output=True, text=True).stdout)
+          st = subprocess.run([sys.executable, "-m", "atomtrader.local", "status"], cwd=d, capture_output=True, text=True, timeout=60)
+          print(st.stdout, st.stderr)
+          t0 = time.monotonic()
           os.kill(p.pid, signal.CTRL_BREAK_EVENT)
-          out = p.communicate(timeout=120)[0]
-          print(out)
-          assert "stopped engine" in out and "stopped dashboard" in out, "launcher did not stop its children"
+          p.wait(timeout=120)
+          time.sleep(1)
+          while not lines.empty():
+              out.append(lines.get())
+          tail = "".join(out)
+          print(tail[-2000:])
+          print(f"stop took {time.monotonic() - t0:.1f}s")
+          assert "stopped engine" in tail and "stopped dashboard" in tail, "launcher did not stop its children"
+          assert "terminating" not in tail, "a child had to be killed instead of stopping cleanly"
+          print(open(os.path.join(d, "atom_data", "logs", "engine.log"), encoding="utf-8", errors="replace").read()[-1500:])

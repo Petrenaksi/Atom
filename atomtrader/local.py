@@ -230,10 +230,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--autonomous", action="store_true", help="enable autonomous PAPER entries at start")
     args = ap.parse_args(argv)
+    # Print each line immediately, also when the output is redirected (Task Scheduler, a log file).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(line_buffering=True)
 
     root = Path.cwd()
     file_env = ensure_setup(root)
-    env = {**os.environ, **file_env, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    # PYTHONUNBUFFERED: children write straight to their log files, so the logs are always current.
+    env = {**os.environ, **file_env, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     if args.command == "status":
         return status(env)
 
