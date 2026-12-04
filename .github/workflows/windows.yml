@@ -24,7 +24,7 @@ jobs:
       - name: Install
         run: python -m pip install -e ".[dev,dashboard]"
       - name: "Tests (offline: fixtures and fakes, no network, no keys)"
-        run: python -m pytest -q -W error
+        run: python -m pytest -q
       - name: Launcher smoke test (start, status, Ctrl+Break stop)
         timeout-minutes: 5
         shell: python

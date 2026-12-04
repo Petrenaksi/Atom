@@ -20,7 +20,9 @@ dependencies = [
 [project.optional-dependencies]
 postgres = ["asyncpg>=0.32"]
 llm = ["anthropic>=2.14"]
-dashboard = ["fastapi>=0.165", "uvicorn>=0.54"]
+# opentelemetry-api 1.46.0 (pulled in by FastAPI) makes every FastAPI 0.165.x request fail with a
+# TypeError in fastapi.telemetry; cap it until a fixed FastAPI/OpenTelemetry pair is released.
+dashboard = ["fastapi>=0.165", "uvicorn>=0.54", "opentelemetry-api<1.46"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx2>=2.16"]  # Starlette test client
 
 [tool.setuptools.packages.find]
@@ -33,3 +35,15 @@ atomtrader = ["data/*.json", "dashboard/static/*"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Warnings are errors, except deprecation notices raised inside third-party packages (a new
+# upstream release must not break the build); those raised from atomtrader or tests stay errors.
+filterwarnings = [
+    "error",
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
+    "error::DeprecationWarning:atomtrader",
+    "error::DeprecationWarning:atomtrader\\..*",
+    "error::DeprecationWarning:tests\\..*",
+    "error::DeprecationWarning:test_.*",
+    "error::DeprecationWarning:conftest",
+]
