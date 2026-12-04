@@ -78,7 +78,7 @@ def ensure_setup(root: Path) -> dict[str, str]:
         env_path.write_text("\n".join(lines).lstrip("\n") + "\n", encoding="utf-8")
         current = read_env_file(env_path)
     if current.get("ATOM_MODE", "paper") != "paper":
-        raise SystemExit("ATOM_MODE in .env is not 'paper' — this build only supports paper trading")
+        raise SystemExit("ATOM_MODE in .env is not 'paper' - this build only supports paper trading")
     return current
 
 
@@ -141,7 +141,7 @@ class Supervisor:
                     c.crashes.popleft()
                 if len(c.crashes) >= self.max_crashes:
                     c.gave_up = True
-                    self.echo(f"!! {c.name} crashed {len(c.crashes)} times in {self.window / 60:.0f} min — "
+                    self.echo(f"!! {c.name} crashed {len(c.crashes)} times in {self.window / 60:.0f} min - "
                               f"not restarting. See {c.log_path}")
                     continue
                 delay = min(self.max_backoff, self.base * 2 ** (len(c.crashes) - 1))
@@ -206,11 +206,11 @@ def status(env: dict[str, str]) -> int:
 
     acct, ctrl = asyncio.run(_read())
     if not acct:
-        print("No heartbeat yet — the engine has not completed a cycle on this database.")
+        print("No heartbeat yet - the engine has not completed a cycle on this database.")
         return 1
     age = (datetime.now(UTC) - datetime.fromisoformat(acct["at"])).total_seconds()
     print(f"{acct.get('label', 'PAPER')} | last heartbeat {age:.0f}s ago ({'RUNNING' if age < 300 else 'NOT RUNNING / STALE'})")
-    print(f"equity €{acct.get('equity_eur')} | cash €{acct.get('cash_eur')} | daily P&L €{acct.get('daily_pnl_eur')}")
+    print(f"equity EUR {acct.get('equity_eur')} | cash EUR {acct.get('cash_eur')} | daily P&L EUR {acct.get('daily_pnl_eur')}")
     if ctrl:
         print(f"autonomous={ctrl.get('autonomous')} emergency_stop={ctrl.get('emergency_stop')} "
               f"paused={ctrl.get('global_pause')} paused_chains={ctrl.get('paused_chains')}")
@@ -249,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGBREAK, _interrupt)
     sup = Supervisor([Child("engine", engine_cmd, home / "logs" / "engine.log"),
                       Child("dashboard", dash_cmd, home / "logs" / "dashboard.log")], env)
-    print("Atom — PAPER TRADING ONLY (simulated funds). Starting…")
+    print("Atom - PAPER TRADING ONLY (simulated funds). Starting...")
     sup.start()
     url = f"http://127.0.0.1:{args.port}/"
     if wait_for_http(url):
@@ -257,14 +257,14 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_browser:
             webbrowser.open(f"{url}#token={file_env['ATOM_DASHBOARD_TOKEN']}")
     else:
-        print(f"Dashboard did not answer on {url} — see {home / 'logs' / 'dashboard.log'}")
+        print(f"Dashboard did not answer on {url} - see {home / 'logs' / 'dashboard.log'}")
     print("Running. Keep this window open; press Ctrl+C to stop. Your PC must stay awake for stops to be watched.")
     try:
         while sup.alive():
             sup.poll_once()
             time.sleep(1.0)
     except KeyboardInterrupt:
-        print("\nStopping…")
+        print("\nStopping...")
     finally:
         sup.stop()
     return 0
