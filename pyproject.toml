@@ -21,7 +21,7 @@ dependencies = [
 postgres = ["asyncpg>=0.32"]
 llm = ["anthropic>=2.14"]
 dashboard = ["fastapi>=0.165", "uvicorn>=0.54"]
-dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx2>=2.16"]  # Starlette test client
 
 [tool.setuptools.packages.find]
 include = ["atomtrader*"]
