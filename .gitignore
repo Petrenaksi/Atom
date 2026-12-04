@@ -9,3 +9,4 @@ __pycache__/
 *.keystore
 *.key
 keys/
+atom_data/

@@ -14,6 +14,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.30",
     "aiosqlite>=0.20",
     "httpx>=0.27",
+    "tzdata>=2024.1",  # time-zone database for Windows (and minimal Linux images)
 ]
 
 [project.optional-dependencies]

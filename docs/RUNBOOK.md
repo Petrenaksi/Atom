@@ -1,5 +1,10 @@
 # Runbook — running Atom in paper mode
 
+> **Running on your own Windows PC?** Follow [`LOCAL.md`](LOCAL.md) instead of sections 1–2
+> (no server, Docker or PostgreSQL needed). The 14-day protocol and operations sections
+> below apply to both; on the PC, use the dashboard and `atom_data\logs` where this document
+> says `docker compose`.
+
 Everything here is **paper trading**: simulated fills on live market data. No wallet, key or
 real order exists anywhere in the system. Live trading is not implemented and requires your
 explicit authorization (see the end of this document).

@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import signal
 
 from atomtrader.config.settings import Settings, TradingMode
+from atomtrader.platform import install_stop_handlers
 from atomtrader.core.models import Chain
 from atomtrader.core.money import FxTable, MissingMarketData
 from atomtrader.execution.paper import PaperExecutionProvider
@@ -51,8 +51,7 @@ async def run(settings: Settings, cycles: int | None, interval: float) -> None:
                                  IngestionConfig(chains=tuple(sorted(settings.enabled_chains))))
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
+    install_stop_handlers(loop, stop)
 
     n = 0
     try:

@@ -80,7 +80,20 @@ def redact_secrets(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
     return _scrub_value(event_dict)  # type: ignore[return-value]
 
 
+def _safe_console() -> None:
+    """Token names contain arbitrary Unicode (CJK, hair spaces...). A Windows console using a
+    legacy code page would raise UnicodeEncodeError on print; degrade to escapes instead."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="backslashreplace")
+            except (ValueError, OSError):
+                pass
+
+
 def configure_logging(json: bool = True, level: int = logging.INFO) -> None:
+    _safe_console()
     renderer: Any = (
         structlog.processors.JSONRenderer() if json else structlog.dev.ConsoleRenderer()
     )

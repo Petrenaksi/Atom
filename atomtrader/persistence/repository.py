@@ -152,9 +152,32 @@ class EventRow(Base):
     actor: Mapped[str] = mapped_column(String(64))
 
 
+def _tune_sqlite(engine: AsyncEngine) -> None:
+    """On a PC the engine and the dashboard are two processes sharing one SQLite file.
+    WAL lets readers and the writer work concurrently; busy_timeout makes a writer wait for a
+    lock instead of failing with 'database is locked'."""
+    from sqlalchemy import event
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _on_connect(dbapi_conn: Any, _record: Any) -> None:
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=15000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.close()
+
+
 class Repository:
     def __init__(self, database_url: str) -> None:
+        from atomtrader.platform import sqlite_path
+
+        path = sqlite_path(database_url)
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_url = database_url
         self.engine: AsyncEngine = create_async_engine(database_url)
+        if database_url.startswith("sqlite"):
+            _tune_sqlite(self.engine)
         self._session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def init(self) -> None:
@@ -163,8 +186,22 @@ class Repository:
         import atomtrader.persistence.security_store  # noqa: F401
         import atomtrader.persistence.trading_store  # noqa: F401
 
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        # The engine and the dashboard start together and both create tables. Python's sqlite3
+        # driver commits each CREATE TABLE separately, so two processes can collide table by
+        # table ("table ... already exists"). Serialise table creation with an OS file lock.
+        from atomtrader.platform import sqlite_path, wait_for_lock
+
+        path = sqlite_path(self.database_url)
+        if path is None:
+            async with self.engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            return
+        lock = await wait_for_lock(path.with_name(path.name + ".init.lock"), timeout_s=60.0)
+        try:
+            async with self.engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+        finally:
+            lock.release()
 
     async def close(self) -> None:
         await self.engine.dispose()

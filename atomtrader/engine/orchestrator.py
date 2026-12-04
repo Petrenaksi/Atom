@@ -19,6 +19,7 @@ The engine cannot enable live trading: it only drives a ``PaperTradingSession``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -75,6 +76,7 @@ class EngineConfig:
     # Held tokens are re-assessed more often than candidates so holder snapshots (insider
     # distribution) refresh faster. RugCheck caches holder data on its side as well.
     held_security_max_age_s: float = 120.0
+    downtime_alert_s: float = 300.0
     entry: EntryConfig = field(default_factory=EntryConfig)
     exit: ExitConfig = field(default_factory=ExitConfig)
     weights: OpportunityWeights = field(default_factory=OpportunityWeights)
@@ -113,13 +115,22 @@ class TradingEngine:
         self.profiles: dict[str, Any] = {}
         self.rotations: dict[str, RotationAlert] = {}
         self.scans = 0
+        self._stop: asyncio.Event | None = None
         self._alerted: set[str] = set()
         self._last_report_day: str | None = None
         self._hn_since: datetime | None = None
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
-        unresolved = await self.session.start()
+        unresolved = await self.session.start()  # creates tables on a fresh database
+        last = await self.store.load_state("dash:account")
+        if last and last.get("at"):
+            gap = (self.clock() - datetime.fromisoformat(last["at"])).total_seconds()
+            if gap > self.cfg.downtime_alert_s:
+                # PC asleep/off: nothing was scanned and no stop was watched during the gap.
+                detail = f"engine was not running for {gap / 60:.0f} min (since {last['at']})"
+                await self.session.repo.log_event(self.clock(), "downtime", detail)
+                await self.notifier.notify("system_error", "engine downtime detected", detail, "warning")
         if unresolved:
             await self.notifier.notify("execution_failure", "orders with unknown outcome at start",
                                        ", ".join(unresolved), "critical")
@@ -365,15 +376,50 @@ class TradingEngine:
             at=self.clock(), token=cand.token, strategy=strategy, approved=False, notional_eur=D(0), risk_eur=D(0),
             reasons=reasons, evidence=evidence, account_kind=AccountKind.PAPER)
 
+    # ------------------------------------------------------------------ shutdown
+    def _stopping(self) -> bool:
+        return self._stop is not None and self._stop.is_set()
+
+    async def _unless_stopped(self, fn: Callable[[], Awaitable[Any]]) -> bool:
+        """Run a READ-ONLY phase (data fetching, no orders) but abandon it as soon as a stop is
+        requested, so closing the window does not wait for a slow, rate-limited scan. Returns
+        False if abandoned. Never used around order placement."""
+        if self._stop is None:
+            await fn()
+            return True
+        if self._stop.is_set():
+            return False
+        work = asyncio.ensure_future(fn())
+        waiter = asyncio.ensure_future(self._stop.wait())
+        await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        if work.done():
+            waiter.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await waiter
+            work.result()  # re-raise errors from the phase
+            return True
+        work.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await work
+        log.info("phase_abandoned_for_shutdown", phase=getattr(fn, "__name__", "phase"))
+        return False
+
+    async def _fx_refresh(self) -> None:
+        rep = await self.fx.refresh()  # type: ignore[union-attr]
+        if rep.errors:
+            log.warning("fx_errors", errors=list(rep.errors))
+
     async def scan_and_enter(self) -> None:
         self.scans += 1
         if self.fx is not None and (self.scans - 1) % self.cfg.fx_every_scans == 0:
-            rep = await self.fx.refresh()
-            if rep.errors:
-                log.warning("fx_errors", errors=list(rep.errors))
-        await self.ingestion.run_once()
+            if not await self._unless_stopped(self._fx_refresh):
+                return
+        if not await self._unless_stopped(self.ingestion.run_once):
+            return
         if (self.scans - 1) % self.cfg.narrative_every_scans == 0:
-            await self._safe("narratives", self.refresh_narratives)
+            await self._safe("narratives", lambda: self._unless_stopped(self.refresh_narratives))
+        if self._stopping():
+            return
 
         c = self.session.controls
         if c.emergency_stop or c.global_pause:
@@ -381,6 +427,8 @@ class TradingEngine:
         held = {p.token.key for p in self.session.ledger.open_positions()}
         prelim: list[Candidate] = []
         for item in list(self.ingestion.watchlist.values()):
+            if self._stopping():
+                return
             if item.token.key in held or item.token.key in c.blacklist:
                 continue
             strength, _, _ = self._narrative_for(item.token)
@@ -399,6 +447,8 @@ class TradingEngine:
 
         await self._publish_opportunities(prelim)
         for pre in sorted(prelim, key=lambda x: -x.moonshot.score)[: self.cfg.max_full_evaluations]:
+            if self._stopping():  # checked between candidates, never in the middle of an entry
+                return
             try:
                 await self._consider(pre)
             except Exception as exc:  # one bad candidate must not abort the scan
@@ -504,7 +554,8 @@ class TradingEngine:
         end_eq = snaps[-1].equity_eur if snaps else None
         anomalies = [f"{e.kind}: {e.detail[:160]}" for e in await self.session.repo.events()
                      if _local(e.at, tz) == day and e.kind in ("notify:execution_failure", "notify:system_error",
-                                                               "unreconciled_order", "risk:daily_loss_limit")]
+                                                               "unreconciled_order", "risk:daily_loss_limit",
+                                                               "downtime")]
         costs = await self.session.repo.cost_breakdown(AccountKind.PAPER, start.astimezone(UTC),
                                                        (start + timedelta(days=1)).astimezone(UTC))
         rep = daily_report(day, trades, start_eq, end_eq, anomalies[:50],
@@ -520,6 +571,7 @@ class TradingEngine:
 
     # ------------------------------------------------------------------ main loop
     async def run(self, stop: asyncio.Event, max_scans: int | None = None) -> None:
+        self._stop = stop
         next_scan = 0.0
         while not stop.is_set():
             await self._safe("commands", self.process_commands)

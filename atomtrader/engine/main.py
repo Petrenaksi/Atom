@@ -13,9 +13,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import signal
 
 from atomtrader.config.settings import Settings, TradingMode
+from atomtrader.platform import AlreadyRunning, SingleInstanceLock, install_stop_handlers, sqlite_path
 from atomtrader.core.models import Chain
 from atomtrader.core.money import FxTable
 from atomtrader.engine.orchestrator import EngineConfig, TradingEngine
@@ -43,6 +43,17 @@ log = get_logger("main")
 async def run(settings: Settings, scans: int | None, autonomous: bool) -> None:
     if settings.mode is not TradingMode.PAPER:
         raise SystemExit("refusing to start: only paper mode is implemented; live trading needs explicit authorization")
+    db_file = sqlite_path(settings.database_url)
+    lock = None
+    if db_file is not None:
+        # Two engines on one database would double-trade: the OS lock makes that impossible.
+        try:
+            lock = SingleInstanceLock(db_file.with_name(db_file.name + ".engine.lock")).acquire()
+        except AlreadyRunning:
+            raise SystemExit(f"another engine is already running on {db_file}") from None
+    # Hook Ctrl+C / Ctrl+Break / SIGTERM first, so a stop during start-up is also clean.
+    stop = asyncio.Event()
+    install_stop_handlers(asyncio.get_running_loop(), stop)
     repo = Repository(settings.database_url)
     registry = BaseAssetRegistry.load()
     usdc = next(a.address for a in registry.assets if a.chain is Chain.SOLANA and a.symbol == "USDC")
@@ -66,16 +77,14 @@ async def run(settings: Settings, scans: int | None, autonomous: bool) -> None:
     await engine.start()
     if autonomous:
         await session.set_autonomous(True, actor="cli")
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
     try:
         await engine.run(stop, max_scans=scans)
     finally:
         for c in (dex, gt, jup, news, sec, fx):
             await c.aclose()
         await repo.close()
+        if lock is not None:
+            lock.release()
 
 
 def main() -> None:

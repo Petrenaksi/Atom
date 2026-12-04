@@ -1,7 +1,7 @@
-# Project status — 2026-11-27
+# Project status — 2026-12-04
 
 Mode: **paper trading only.** No live execution provider exists; no wallet, key or real
-order is used anywhere. 197 automated tests (+2 PostgreSQL tests run against a real
+order is used anywhere. 211 automated tests (+2 PostgreSQL tests run against a real
 PostgreSQL 16 server). Independent audit: [`AUDIT.md`](AUDIT.md) — 7 critical and 6 high-priority
 defects found and fixed before deployment.
 
@@ -25,9 +25,9 @@ defects found and fixed before deployment.
 | 12 | Dashboard | Done | Separate process; account, positions, opportunities, narratives, rotations, performance, controls; PAPER label everywhere |
 | 13 | Notifications & daily report | Done | Event log + optional webhook; daily report at local-day rollover |
 | 14 | Self-improvement (proposal-only), walk-forward, OOS | Done | `analytics/performance.py`, `backtest/engine.py`; never edits risk controls |
-| 15 | Architecture (async, Postgres, logging, secrets, fault recovery) | Done | Persistent state, restart-safe; Docker/systemd deployment |
+| 15 | Architecture (async, Postgres, logging, secrets, fault recovery) | Done | Persistent state, restart-safe; runs on a Windows PC (`LOCAL.md`) or a server (Docker/systemd) |
 | 16 | Phases 1–6 | Done | |
-| 16 | Phase 7: ≥14 days paper trading | **Not done — requires a server** | This development container is ephemeral; see `RUNBOOK.md` |
+| 16 | Phase 7: ≥14 days paper trading | **Not done — ready to run on your Windows PC** | `start_atom.bat`, see `LOCAL.md`; the development container is ephemeral. Downtime (PC asleep/off) is detected and reported |
 | 16 | Phase 8: live | **Not started — requires your explicit authorization** | |
 
 ## Known limitations (honest list)

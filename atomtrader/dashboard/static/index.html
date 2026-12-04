@@ -62,6 +62,9 @@ svg{width:100%;height:70px}
 <script>
 const $=id=>document.getElementById(id);
 let TOKEN=null; try{TOKEN=localStorage.getItem('atomTok')}catch(e){}
+// Local launcher opens http://127.0.0.1:PORT/#token=... — the fragment is never sent to the
+// server. Store it once and strip it from the address bar and history.
+if(location.hash.startsWith('#token=')){TOKEN=decodeURIComponent(location.hash.slice(7));try{localStorage.setItem('atomTok',TOKEN)}catch(e){};history.replaceState(null,'',location.pathname)}
 let STATE=null;
 function saveTok(){TOKEN=$('tok').value.trim();try{localStorage.setItem('atomTok',TOKEN)}catch(e){};boot()}
 const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
